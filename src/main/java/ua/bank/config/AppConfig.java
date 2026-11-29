@@ -43,4 +43,15 @@ public class AppConfig {
         }
         return Path.of(value.trim());
     }
+    public int getRequiredInt(String key) {
+        String value = properties.getProperty(key);
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalArgumentException("Missing required configuration key: " + key);
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Configuration key '" + key + "' must be an integer, got: " + value, e);
+        }
+    }
 }
