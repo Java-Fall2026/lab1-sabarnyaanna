@@ -190,9 +190,9 @@ public class DataLoader {
             Files.createDirectories(filePath.getParent());
         }
         BankDataSnapshot snapshot = new BankDataSnapshot(
-                branchRepo.findAll(),
-                borrowerRepo.findAll(),
-                contractRepo.findAll()
+                branchRepo.getAll(),
+                borrowerRepo.getAll(),
+                contractRepo.getAll()
         );
         mapper.writerWithDefaultPrettyPrinter().writeValue(filePath.toFile(), snapshot);
         log.info("Saved snapshot to {} ({})", filePath, format);
