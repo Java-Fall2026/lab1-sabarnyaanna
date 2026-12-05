@@ -1,6 +1,9 @@
 package ua.bank.web;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.DispatcherType;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 import java.util.EnumSet;
 import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
@@ -9,6 +12,7 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ua.bank.io.JacksonFactory;
 import ua.bank.repository.BorrowerRepository;
 import ua.bank.repository.LoanContractRepository;
 
@@ -18,12 +22,16 @@ public class ApiServer {
 
     private final int configuredPort;
     private final Server server;
+    private final ValidatorFactory validatorFactory;
 
     public ApiServer(int port, BorrowerRepository borrowerRepo, LoanContractRepository contractRepo) {
         this.configuredPort = port;
         this.server = new Server(port);
+        this.validatorFactory = Validation.buildDefaultValidatorFactory();
 
-        JsonSupport jsonSupport = new JsonSupport();
+        ObjectMapper objectMapper = JacksonFactory.createJsonMapper();
+        JsonSupport jsonSupport = new JsonSupport(objectMapper, validatorFactory.getValidator());
+
         ServletContextHandler context = new ServletContextHandler(ServletContextHandler.NO_SESSIONS);
         context.setContextPath("/");
 
@@ -33,6 +41,7 @@ public class ApiServer {
 
         context.addServlet(new ServletHolder(new BorrowerServlet(borrowerRepo, jsonSupport)), "/api/borrowers/*");
         context.addServlet(new ServletHolder(new LoanContractServlet(contractRepo, jsonSupport)), "/api/contracts/*");
+        context.addServlet(new ServletHolder(new NotFoundServlet()), "/");
 
         server.setHandler(context);
     }
@@ -43,9 +52,14 @@ public class ApiServer {
     }
 
     public void stop() throws Exception {
-        if (server.isRunning()) {
-            server.stop();
-            log.info("Jetty ApiServer stopped");
+        try {
+            if (server.isRunning()) {
+                server.stop();
+                log.info("Jetty ApiServer stopped");
+            }
+        } finally {
+            validatorFactory.close();
+            log.info("ValidatorFactory closed");
         }
     }
 

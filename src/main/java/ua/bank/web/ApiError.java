@@ -1,6 +1,5 @@
 package ua.bank.web;
 
-import java.time.Instant;
 import java.util.List;
 
 public record ApiError(
@@ -8,18 +7,20 @@ public record ApiError(
         String error,
         String message,
         String path,
-        Instant timestamp,
-        List<String> details
+        List<FieldViolation> violations
 ) {
+    public record FieldViolation(String field, String message) {
+    }
+
     public ApiError {
-        details = details == null ? List.of() : List.copyOf(details);
+        violations = violations == null ? List.of() : List.copyOf(violations);
     }
 
     public static ApiError of(int status, String error, String message, String path) {
-        return new ApiError(status, error, message, path, Instant.now(), List.of());
+        return new ApiError(status, error, message, path, List.of());
     }
 
-    public static ApiError of(int status, String error, String message, String path, List<String> details) {
-        return new ApiError(status, error, message, path, Instant.now(), details);
+    public static ApiError of(int status, String error, String message, String path, List<FieldViolation> violations) {
+        return new ApiError(status, error, message, path, violations);
     }
 }

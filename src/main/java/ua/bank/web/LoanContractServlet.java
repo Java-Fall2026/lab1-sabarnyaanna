@@ -4,8 +4,11 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import ua.bank.model.LoanContract;
@@ -17,6 +20,13 @@ public class LoanContractServlet extends HttpServlet {
 
     private static final Set<String> ALLOWED_QUERY_PARAMS = Set.of(
             "sort", "order", "borrowerName", "minAmount", "maxAmount", "loanType", "limit", "offset"
+    );
+
+    private static final Map<String, Comparator<LoanContract>> SORT_COMPARATORS = Map.of(
+            "contractId", Comparator.comparing(LoanContract::contractId),
+            "principalAmount", Comparator.comparingDouble(LoanContract::principalAmount),
+            "termMonths", Comparator.comparingInt(LoanContract::termMonths),
+            "issueDate", Comparator.comparing(LoanContract::issueDate)
     );
 
     private final LoanContractRepository repository;
@@ -31,7 +41,6 @@ public class LoanContractServlet extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String id = QueryParamHelper.extractPathIdentity(req);
 
-        // Окремий маршрут групування з ЛР 5: /api/contracts/grouped
         if ("grouped".equals(id)) {
             jsonSupport.write(resp, 200, repository.countByLoanType());
             return;
@@ -58,7 +67,6 @@ public class LoanContractServlet extends HttpServlet {
 
         List<LoanContract> list = resolveSortedList(sortField, order);
 
-        // Фільтр 1: за ПІБ позичальника (метод пошуку з ЛР 5)
         if (borrowerName != null && !borrowerName.isBlank()) {
             Set<String> matchedIds = repository.searchByBorrowerName(borrowerName).stream()
                     .map(LoanContract::contractId)
@@ -66,7 +74,6 @@ public class LoanContractServlet extends HttpServlet {
             list = list.stream().filter(c -> matchedIds.contains(c.contractId())).toList();
         }
 
-        // Фільтр 2: за діапазоном суми кредиту (метод findByPrincipalRange з ЛР 5)
         if (minAmountRaw != null || maxAmountRaw != null) {
             double min = minAmountRaw == null ? 0.0 : QueryParamHelper.parseDouble(minAmountRaw, "minAmount");
             double max = maxAmountRaw == null ? Double.MAX_VALUE : QueryParamHelper.parseDouble(maxAmountRaw, "maxAmount");
@@ -79,7 +86,6 @@ public class LoanContractServlet extends HttpServlet {
             list = list.stream().filter(c -> rangeIds.contains(c.contractId())).toList();
         }
 
-        // Фільтр 3: за типом кредиту (LoanType enum)
         if (loanTypeRaw != null && !loanTypeRaw.isBlank()) {
             LoanType type;
             try {
@@ -95,15 +101,11 @@ public class LoanContractServlet extends HttpServlet {
     }
 
     private List<LoanContract> resolveSortedList(String sortField, SortOrder order) {
-        if (sortField == null || sortField.isBlank() || "contractId".equals(sortField)) {
-            return repository.findAllSortedByIdentity(order);
+        String key = (sortField == null || sortField.isBlank()) ? "contractId" : sortField.trim();
+        Comparator<LoanContract> comparator = SORT_COMPARATORS.get(key);
+        if (comparator == null) {
+            throw HttpApiException.badRequest("Невідоме поле сортування: " + sortField);
         }
-        Comparator<LoanContract> comparator = switch (sortField) {
-            case "principalAmount" -> Comparator.comparingDouble(LoanContract::principalAmount);
-            case "termMonths" -> Comparator.comparingInt(LoanContract::termMonths);
-            case "issueDate" -> Comparator.comparing(LoanContract::issueDate);
-            default -> throw HttpApiException.badRequest("Невідоме поле сортування: " + sortField);
-        };
         if (order == SortOrder.DESC) {
             comparator = comparator.reversed();
         }
@@ -118,8 +120,8 @@ public class LoanContractServlet extends HttpServlet {
         LoanContract contract = jsonSupport.readValid(req, LoanContract.class);
         repository.add(contract);
 
-        String location = req.getRequestURI() + "/" + repository.identityOf(contract);
-        resp.setHeader("Location", location);
+        String encodedId = URLEncoder.encode(repository.identityOf(contract), StandardCharsets.UTF_8);
+        resp.setHeader("Location", req.getRequestURI() + "/" + encodedId);
         jsonSupport.write(resp, 201, contract);
     }
 
@@ -136,8 +138,10 @@ public class LoanContractServlet extends HttpServlet {
                     "Ідентифікатор у шляху ('" + pathId + "') не збігається з ідентифікатором у тілі ('" + bodyId + "')"
             );
         }
-        LoanContract updated = repository.replace(contract);
-        jsonSupport.write(resp, 200, updated);
+        if (!repository.replace(contract)) {
+            throw HttpApiException.notFound("Кредитний договір не знайдено: " + pathId);
+        }
+        jsonSupport.write(resp, 200, contract);
     }
 
     @Override

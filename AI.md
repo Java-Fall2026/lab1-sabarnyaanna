@@ -1,7 +1,25 @@
-# Використання AI у лабораторній роботі №6
+# Використання AI у лабораторній роботі №7
 
-Під час виконання лабораторної роботи №6 я використовувала AI-асистента Gemini для реалізації модулів конфігурації (`AppConfig`), серіалізації/десеріалізації JSON та YAML через Jackson (`FileStorage`, `DataFormat`), валідації моделей через Jakarta Validation (`@MinAge`, `@ValidLoanLimit`) та завантаження даних через `DataLoader` для 12-го варіанта («Банківське кредитування»). Ключовий промпт: «Побудуй читання конфігурації з classpath, серіалізацію в JSON/YAML через Jackson, стандартні й власні анотації Jakarta Validation (@MinAge та @ValidLoanLimit), потокобезпечне завантаження через DataLoader і параметризовані тести».
+## 1. Що просили в AI
+- Допомогти спроєктувати архітектуру REST API на базі вбудованого **Jetty 12** (`jetty-ee10-servlet`) без Spring Boot, із розділенням на сервлети (`BorrowerServlet`, `LoanContractServlet`), сервіс серіалізації/валідації (`JsonSupport`), допоміжні класи (`QueryParamHelper`, `ApiError`, `HttpApiException`) та фільтри (`RequestLoggingFilter`, `ErrorHandlingFilter`).
+- Допомогти написати набір інтеграційних тестів на базі `java.net.http.HttpClient` для перевірки CRUD-операцій, валідації, сортування, фільтрації, пагінації, невідомих маршрутів та конкурентних запитів з `ExecutorService` + `CountDownLatch`.
 
-## Що AI зробив не так, як вимагає завдання, і як я це помітила
-1. **Читання `app.properties` з кореня проєкту замість classpath та відсутність закриття `ValidatorFactory`:** у першій версії AI завантажував `app.properties` через `Files.newInputStream(Path.of("app.properties"))` із кореня проєкту, не закривав `ValidatorFactory` у `DataLoader`, а в `LoadResult` рахував кількість окремих порушень замість кількості відкинутих записів (через що запис із кількома помилками рахувався кілька разів). Я перенесла `app.properties` у `src/main/resources`, перевела `AppConfig` на `getResourceAsStream`, огорнула `ValidatorFactory` у `try-with-resources` і виправила `LoadResult` так, щоб один невалідний запис завжди давав `+1` до `rejectedCount()`.
-2. **Неповне покриття анотацій у тестах:** початковий тест перевіряв лише тексти повідомлень у `Borrower` (4 анотації), не перевіряючи конкретні поля `propertyPath` і не охоплюючи обмеження `LoanContract`. Я замінила його на `@ParameterizedTest` із `@MethodSource`, який перевіряє точну назву поля кожного порушення для всіх 9 стандартних обмежень обох сутностей, а також додала перевірку збігу повторно завантажених файлів у `Main`.
+## 2. Що AI зробив неправильно
+1. **Формат `ApiError` не відповідав вимогам завдання**:
+   AI згенерував у `ApiError` поле `List<String> details` (де поле і повідомлення склеювалися в один рядок) та додав зайве поле `Instant timestamp`, замість структурованого списку об'єктів `violations` із полями `{field, message}`.
+2. **Вибір компаратора через `switch` замість `Map<String, Comparator<T>>`**:
+   У методах `resolveSortedList` обох сервлетів AI використав оператор `switch (sortField)` замість декларативної мапи `Map<String, Comparator<T>>`.
+3. **Керування життєвим циклом `ObjectMapper` і `ValidatorFactory`**:
+   AI створив `ObjectMapper` та `Validator` безпосередньо всередині конструктора `JsonSupport` і не зберіг посилання на `ValidatorFactory`, через що фабрика валідаторів не закривалася під час зупинки `ApiServer.stop()`.
+4. **Поведінка `GenericRepository.replace()` та витік внутрішніх повідомлень винятків**:
+   AI змусив `replace()` кидати `NoSuchElementException`, а в `ErrorHandlingFilter` передавав клієнту внутрішній `e.getMessage()` для `IllegalArgumentException`, `NoSuchElementException` та `DuplicateIdentityException` і перехоплював лише `Exception` замість `Throwable`.
+5. **Відсутність обробки невідомих маршрутів, query string у логах та URL-кодування `Location`**:
+   AI не додав запасний сервлет на `"/"` (тому `/api/unknown` віддавав стандартну HTML-сторінку Jetty 404 замість JSON `ApiError`), не додав `req.getQueryString()` до логу запитів у `RequestLoggingFilter` та не використав `URLEncoder` при формуванні заголовка `Location` у `doPost`.
+
+## 3. Що виправили самостійно
+- Привели `ApiError` до точного формату `{status, error, message, path, violations: [{field, message}]}` без зайвих полів.
+- Перевели сортування в `BorrowerServlet` та `LoanContractServlet` на `Map<String, Comparator<T>>`.
+- Винесли створення `ValidatorFactory` в `ApiServer` із коректним закриттям у `stop()`, а `ObjectMapper` і `Validator` передали в `JsonSupport` через конструктор.
+- Змінили сигнатуру `GenericRepository.replace()` на `boolean`, перенісши формування відповіді `404 Not Found` у `doPut` сервлетів.
+- Додали `NotFoundServlet` на `"/"`, оновили `ErrorHandlingFilter` (перехоплення `Throwable` та загальні повідомлення українською без витоку деталей винятків), додали логування `queryString` у `RequestLoggingFilter` і кодування ідентифікатора через `URLEncoder` у заголовку `Location`.
+- Оновили інтеграційні тести `BankLab7IntegrationTest` під новий формат `violations` та додали перевірку невідомого маршруту `/api/unknown` і URL-кодування `Location`.

@@ -4,11 +4,14 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.DoubleSummaryStatistics;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import ua.bank.model.Borrower;
 import ua.bank.repository.BorrowerRepository;
 import ua.bank.repository.SortOrder;
@@ -17,6 +20,13 @@ public class BorrowerServlet extends HttpServlet {
 
     private static final Set<String> ALLOWED_QUERY_PARAMS = Set.of(
             "sort", "order", "name", "minIncome", "maxIncome", "limit", "offset"
+    );
+
+    private static final Map<String, Comparator<Borrower>> SORT_COMPARATORS = Map.of(
+            "passportNum", Comparator.comparing(Borrower::getPassportNum),
+            "fullName", Comparator.comparing(Borrower::getFullName),
+            "monthlyIncome", Comparator.comparingDouble(Borrower::getMonthlyIncome),
+            "birthDate", Comparator.comparing(Borrower::getBirthDate)
     );
 
     private final BorrowerRepository repository;
@@ -31,7 +41,6 @@ public class BorrowerServlet extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String id = QueryParamHelper.extractPathIdentity(req);
 
-        // Окремий маршрут агрегації з ЛР 5: /api/borrowers/statistics
         if ("statistics".equals(id)) {
             DoubleSummaryStatistics stats = repository.getIncomeStatistics();
             Map<String, Object> body = Map.of(
@@ -65,15 +74,13 @@ public class BorrowerServlet extends HttpServlet {
 
         List<Borrower> list = resolveSortedList(sortField, order);
 
-        // Фільтр 1: за частиною ПІБ (використовує логіку пошуку з ЛР 5)
         if (nameFilter != null && !nameFilter.isBlank()) {
             Set<String> matchedIds = repository.searchByNameContaining(nameFilter).stream()
                     .map(Borrower::getPassportNum)
-                    .collect(java.util.stream.Collectors.toSet());
+                    .collect(Collectors.toSet());
             list = list.stream().filter(b -> matchedIds.contains(b.getPassportNum())).toList();
         }
 
-        // Фільтр 2: за діапазоном доходу (використовує findByIncomeRange з ЛР 5)
         if (minIncomeRaw != null || maxIncomeRaw != null) {
             double min = minIncomeRaw == null ? 0.0 : QueryParamHelper.parseDouble(minIncomeRaw, "minIncome");
             double max = maxIncomeRaw == null ? Double.MAX_VALUE : QueryParamHelper.parseDouble(maxIncomeRaw, "maxIncome");
@@ -82,7 +89,7 @@ public class BorrowerServlet extends HttpServlet {
             }
             Set<String> rangeIds = repository.findByIncomeRange(min, max).stream()
                     .map(Borrower::getPassportNum)
-                    .collect(java.util.stream.Collectors.toSet());
+                    .collect(Collectors.toSet());
             list = list.stream().filter(b -> rangeIds.contains(b.getPassportNum())).toList();
         }
 
@@ -91,15 +98,11 @@ public class BorrowerServlet extends HttpServlet {
     }
 
     private List<Borrower> resolveSortedList(String sortField, SortOrder order) {
-        if (sortField == null || sortField.isBlank() || "passportNum".equals(sortField)) {
-            return repository.findAllSortedByIdentity(order);
+        String key = (sortField == null || sortField.isBlank()) ? "passportNum" : sortField.trim();
+        Comparator<Borrower> comparator = SORT_COMPARATORS.get(key);
+        if (comparator == null) {
+            throw HttpApiException.badRequest("Невідоме поле сортування: " + sortField);
         }
-        Comparator<Borrower> comparator = switch (sortField) {
-            case "fullName" -> Comparator.comparing(Borrower::getFullName);
-            case "monthlyIncome" -> Comparator.comparingDouble(Borrower::getMonthlyIncome);
-            case "birthDate" -> Comparator.comparing(Borrower::getBirthDate);
-            default -> throw HttpApiException.badRequest("Невідоме поле сортування: " + sortField);
-        };
         if (order == SortOrder.DESC) {
             comparator = comparator.reversed();
         }
@@ -114,8 +117,8 @@ public class BorrowerServlet extends HttpServlet {
         Borrower borrower = jsonSupport.readValid(req, Borrower.class);
         repository.add(borrower);
 
-        String location = req.getRequestURI() + "/" + repository.identityOf(borrower);
-        resp.setHeader("Location", location);
+        String encodedId = URLEncoder.encode(repository.identityOf(borrower), StandardCharsets.UTF_8);
+        resp.setHeader("Location", req.getRequestURI() + "/" + encodedId);
         jsonSupport.write(resp, 201, borrower);
     }
 
@@ -132,8 +135,10 @@ public class BorrowerServlet extends HttpServlet {
                     "Ідентифікатор у шляху ('" + pathId + "') не збігається з ідентифікатором у тілі ('" + bodyId + "')"
             );
         }
-        Borrower updated = repository.replace(borrower);
-        jsonSupport.write(resp, 200, updated);
+        if (!repository.replace(borrower)) {
+            throw HttpApiException.notFound("Позичальника не знайдено: " + pathId);
+        }
+        jsonSupport.write(resp, 200, borrower);
     }
 
     @Override

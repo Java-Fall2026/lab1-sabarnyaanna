@@ -77,16 +77,16 @@ public class GenericRepository<T> {
     /**
      * Замінює існуючий запис за його identity. Якщо запис не знайдено — кидає NoSuchElementException.
      */
-    public T replace(T item) {
+    public boolean replace(T item) {
         String id = identityOf(item);
         synchronized (lock) {
             if (!storage.containsKey(id)) {
                 log.warn("[{}] Cannot replace missing item with identity '{}'", entityName, id);
-                throw new NoSuchElementException(entityName + " with identity '" + id + "' not found");
+                return false;
             }
             storage.put(id, item);
             log.info("[{}] Replaced item with identity '{}'", entityName, id);
-            return item;
+            return true;
         }
     }
 

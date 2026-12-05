@@ -5,13 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolation;
-import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
-import ua.bank.io.JacksonFactory;
 
 public class JsonSupport {
 
@@ -20,9 +20,9 @@ public class JsonSupport {
     private final ObjectMapper mapper;
     private final Validator validator;
 
-    public JsonSupport() {
-        this.mapper = JacksonFactory.createJsonMapper();
-        this.validator = Validation.buildDefaultValidatorFactory().getValidator();
+    public JsonSupport(ObjectMapper mapper, Validator validator) {
+        this.mapper = Objects.requireNonNull(mapper, "mapper must not be null");
+        this.validator = Objects.requireNonNull(validator, "validator must not be null");
     }
 
     public <T> T readValid(HttpServletRequest req, Class<T> clazz) throws IOException {
@@ -42,23 +42,25 @@ public class JsonSupport {
         try {
             obj = mapper.readValue(bodyBytes, clazz);
         } catch (JsonProcessingException e) {
-            throw HttpApiException.badRequest("Некоректний формат JSON: " + e.getOriginalMessage());
+            throw HttpApiException.badRequest("Некоректний формат JSON");
         }
 
         if (obj == null) {
             throw HttpApiException.badRequest("Десеріалізований об'єкт є порожнім (null)");
         }
 
-        Set<ConstraintViolation<T>> violations = validator.validate(obj);
-        if (!violations.isEmpty()) {
-            List<String> details = violations.stream()
+        Set<ConstraintViolation<T>> constraintViolations = validator.validate(obj);
+        if (!constraintViolations.isEmpty()) {
+            List<ApiError.FieldViolation> violations = constraintViolations.stream()
                     .map(v -> {
                         String path = v.getPropertyPath().toString();
-                        return (path.isEmpty() ? "cross-field" : path) + ": " + v.getMessage();
+                        String fieldName = path.isEmpty() ? "cross-field" : path;
+                        return new ApiError.FieldViolation(fieldName, v.getMessage());
                     })
-                    .sorted()
+                    .sorted(Comparator.comparing(ApiError.FieldViolation::field)
+                            .thenComparing(ApiError.FieldViolation::message))
                     .toList();
-            throw HttpApiException.badRequest("Помилка валідації вхідних даних", details);
+            throw HttpApiException.badRequest("Помилка валідації вхідних даних", violations);
         }
 
         return obj;

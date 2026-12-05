@@ -28,14 +28,17 @@ public class RequestLoggingFilter implements Filter {
             double durationMs = (System.nanoTime() - startNs) / 1_000_000.0;
             int status = resp.getStatus();
             String method = req.getMethod();
-            String path = req.getRequestURI();
+            String queryString = req.getQueryString();
+            String fullPath = (queryString == null || queryString.isEmpty())
+                    ? req.getRequestURI()
+                    : req.getRequestURI() + "?" + queryString;
 
             if (status >= 500) {
-                log.error("{} {} -> {} ({} ms)", method, path, status, String.format("%.2f", durationMs));
+                log.error("{} {} -> {} ({} ms)", method, fullPath, status, String.format("%.2f", durationMs));
             } else if (status >= 400) {
-                log.warn("{} {} -> {} ({} ms)", method, path, status, String.format("%.2f", durationMs));
+                log.warn("{} {} -> {} ({} ms)", method, fullPath, status, String.format("%.2f", durationMs));
             } else {
-                log.info("{} {} -> {} ({} ms)", method, path, status, String.format("%.2f", durationMs));
+                log.info("{} {} -> {} ({} ms)", method, fullPath, status, String.format("%.2f", durationMs));
             }
         }
     }
