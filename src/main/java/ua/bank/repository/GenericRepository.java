@@ -8,13 +8,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Generic repository providing O(1) identity lookup, Stream filtering,
+ * Generic repository providing O(1) identity lookup, Stream API access,
  * natural and custom sorting, removal, and duplicate prevention.
  */
 public class GenericRepository<T> {
@@ -22,10 +22,10 @@ public class GenericRepository<T> {
     private static final Logger log = LoggerFactory.getLogger(GenericRepository.class);
 
     private final String entityName;
-    private final Function<T, String> identityExtractor;
+    private final IdentityExtractor<T> identityExtractor;
     private final Map<String, T> storage = new LinkedHashMap<>();
 
-    public GenericRepository(String entityName, Function<T, String> identityExtractor) {
+    public GenericRepository(String entityName, IdentityExtractor<T> identityExtractor) {
         if (entityName == null || entityName.trim().isEmpty()) {
             throw new IllegalArgumentException("entityName must not be blank");
         }
@@ -37,7 +37,7 @@ public class GenericRepository<T> {
         if (item == null) {
             throw new IllegalArgumentException("item must not be null");
         }
-        String id = identityExtractor.apply(item);
+        String id = identityExtractor.extractIdentity(item);
         if (id == null || id.trim().isEmpty()) {
             throw new IllegalArgumentException("extracted identity must not be null or blank");
         }
@@ -53,7 +53,7 @@ public class GenericRepository<T> {
         if (item == null) {
             return false;
         }
-        String id = identityExtractor.apply(item);
+        String id = identityExtractor.extractIdentity(item);
         return id != null && removeByIdentity(id);
     }
 
@@ -74,9 +74,11 @@ public class GenericRepository<T> {
             log.warn("Blank identity queried in {} repository", entityName);
             return Optional.empty();
         }
-        Optional<T> found = Optional.ofNullable(storage.get(identity.trim()));
+        String trimmed = identity.trim();
+        Optional<T> found = Optional.ofNullable(storage.get(trimmed));
+        log.info("Search {} by identity='{}': found={}", entityName, trimmed, found.isPresent() ? 1 : 0);
         if (found.isEmpty()) {
-            log.warn("{} not found for identity='{}'", entityName, identity);
+            log.warn("{} not found for identity='{}'", entityName, trimmed);
         }
         return found;
     }
@@ -89,6 +91,10 @@ public class GenericRepository<T> {
         return getAll();
     }
 
+    public Stream<T> stream() {
+        return storage.values().stream();
+    }
+
     public int size() {
         return storage.size();
     }
@@ -98,31 +104,41 @@ public class GenericRepository<T> {
         List<T> result = storage.values().stream()
                 .filter(predicate)
                 .toList();
+        log.info("Filter {} by predicate: found {} records", entityName, result.size());
         if (result.isEmpty()) {
             log.warn("Filter returned 0 records in {} repository", entityName);
         }
         return result;
     }
 
-    public List<T> sortWith(Comparator<T> comparator) {
+    public List<T> findAllSorted(Comparator<T> comparator) {
         Objects.requireNonNull(comparator, "comparator must not be null");
-        return storage.values().stream()
+        List<T> result = storage.values().stream()
                 .sorted(comparator)
                 .toList();
+        log.info("Sorted {} with custom comparator: {} records", entityName, result.size());
+        return result;
+    }
+
+    public List<T> findAllSortedByIdentity(SortOrder order) {
+        Objects.requireNonNull(order, "order must not be null");
+        Comparator<T> comparator = Comparator.comparing(identityExtractor::extractIdentity);
+        if (order == SortOrder.DESC) {
+            comparator = comparator.reversed();
+        }
+        List<T> result = storage.values().stream()
+                .sorted(comparator)
+                .toList();
+        log.info("Sorted {} by identity ({}): {} records", entityName, order, result.size());
+        return result;
     }
 
     @SuppressWarnings("unchecked")
     public List<T> sortNaturally() {
-        return storage.values().stream()
+        List<T> result = storage.values().stream()
                 .sorted((a, b) -> ((Comparable<T>) a).compareTo(b))
                 .toList();
-    }
-
-    public List<T> sortByIdentity() {
-        return sortWith(Comparator.comparing(identityExtractor));
-    }
-
-    public List<T> sortByIdentityDesc() {
-        return sortWith(Comparator.comparing(identityExtractor).reversed());
+        log.info("Sorted {} naturally (Comparable): {} records", entityName, result.size());
+        return result;
     }
 }
