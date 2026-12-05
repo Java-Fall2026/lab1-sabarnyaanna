@@ -52,6 +52,10 @@ public class GenericRepository<T> {
         return false;
     }
 
+    public List<T> findAll() {
+        return getAll();
+    }
+    
     public boolean remove(T item) {
         if (item == null) {
             return false;
